@@ -1028,17 +1028,7 @@ function ReplacementPage() {
                 required
                 value={clientContactNo}
                 onChange={(val) => {
-                  const raw = val.replace(/\D/g, '')
-                  let formatted = ''
-                  for (let i = 0; i < raw.length; i++) {
-                    const char = raw[i]
-                    if (i === 0) {
-                      if (/[6-9]/.test(char)) formatted += char
-                    } else {
-                      formatted += char
-                    }
-                  }
-                  const resVal = formatted.slice(0, 10)
+                  const resVal = val.replace(/\D/g, '').slice(0, 10)
                   setClientContactNo(resVal)
                   if (errors.clientContactNo) {
                     setErrors((prev) => {
@@ -1136,17 +1126,8 @@ function ReplacementPage() {
                 maxLength={10}
                 value={receiverContactNumber}
                 onChange={(val) => {
-                  const raw = val.replace(/\D/g, '')
-                  let formatted = ''
-                  for (let i = 0; i < raw.length; i++) {
-                    const char = raw[i]
-                    if (i === 0) {
-                      if (/[6-9]/.test(char)) formatted += char
-                    } else {
-                      formatted += char
-                    }
-                  }
-                  setReceiverContactNumber(formatted)
+                  const resVal = val.replace(/\D/g, '').slice(0, 10)
+                  setReceiverContactNumber(resVal)
                   if (errors.receiverContactNumber) {
                     setErrors((prev) => {
                       const next = { ...prev }
