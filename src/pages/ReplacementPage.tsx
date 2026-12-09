@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { FileTextOutlined, CheckCircleOutlined, CloseCircleOutlined, CloseCircleFilled } from '@ant-design/icons'
+import { FileTextOutlined, CheckCircleOutlined, CloseCircleOutlined, CloseCircleFilled, EnvironmentOutlined, CopyOutlined, EditOutlined, ReloadOutlined, ExportOutlined } from '@ant-design/icons'
 import { Input, Select, message, Checkbox } from 'antd'
 import dayjs from 'dayjs'
 import axios from 'axios'
@@ -9,6 +9,7 @@ import { CREATE_REPLACEMENT_DETAIL, UPDATE_REPLACEMENT_DETAIL, GET_REPLACEMENT_D
 import { useSearchParams, useNavigate } from 'react-router-dom'
 import { ROUTES } from '@/constants/app'
 import { Button } from '@/components/ui/Button'
+import { buildGoogleMapLink, normalizeExternalMapUrl } from '@/utils/googleMaps'
 
 const { TextArea } = Input
 
@@ -45,6 +46,8 @@ interface FormDraft {
   epcName: string
   epcGstNo: string
   dispatchAddress: string
+  googleMapLink?: string
+  isCustomMapLink?: boolean
   pincode: string
   pincodeId: string | null
   selectedPin: any
@@ -104,6 +107,9 @@ function ReplacementPage() {
   const [epcName, setEpcName] = useState(() => initialDraft?.epcName || '')
   const [epcGstNo, setEpcGstNo] = useState(() => initialDraft?.epcGstNo || '')
   const [dispatchAddress, setDispatchAddress] = useState(() => initialDraft?.dispatchAddress || '')
+  const [customGoogleMapLink, setCustomGoogleMapLink] = useState(() => initialDraft?.googleMapLink || '')
+  const [isCustomMapLink, setIsCustomMapLink] = useState(() => Boolean(initialDraft?.isCustomMapLink))
+  const [isEditingMapLink, setIsEditingMapLink] = useState(false)
   const [pincode, setPincode] = useState(() => initialDraft?.pincode || '')
   const [pincodeId, setPincodeId] = useState<string | null>(() => initialDraft?.pincodeId || null)
   const [selectedPin, setSelectedPin] = useState<any>(() => initialDraft?.selectedPin || null)
@@ -111,7 +117,7 @@ function ReplacementPage() {
   const [receiverName, setReceiverName] = useState(() => initialDraft?.receiverName || '')
   const [receiverContactNumber, setReceiverContactNumber] = useState(() => initialDraft?.receiverContactNumber || '')
   const [typeOfForm, setTypeOfForm] = useState<string>(() => initialDraft?.typeOfForm || 'replacement')
-  
+
   const [verifyGst, setVerifyGst] = useState(() => initialDraft?.verifyGst ?? false)
   const [gstVerifyLoading, setGstVerifyLoading] = useState(false)
 
@@ -133,7 +139,7 @@ function ReplacementPage() {
       const userRole = localStorage.getItem('customerRole') || 'customer'
       const customerId = localStorage.getItem('customerId')
       let url = `${GET_COMPLAINTS}?limit=10&page=${page}&search=${encodeURIComponent(search)}&exclude_replaced=true&review_status=replacement,replacement_test`
-      
+
       // If admin, they can access all complaints without company/location/fin_year or customer_id restrictions
       // If regular customer, restrict strictly to their own customer_id
       if (userRole !== 'admin' && customerId) {
@@ -272,6 +278,22 @@ function ReplacementPage() {
     return ''
   }, [selectedPin])
 
+  const autoGoogleMapLink = useMemo(() => {
+    return buildGoogleMapLink({
+      address: dispatchAddress,
+      city,
+      state,
+      pincode,
+    })
+  }, [dispatchAddress, city, state, pincode])
+
+  const effectiveGoogleMapLink = useMemo(() => {
+    if (isCustomMapLink) {
+      return normalizeExternalMapUrl(customGoogleMapLink)
+    }
+    return autoGoogleMapLink
+  }, [isCustomMapLink, customGoogleMapLink, autoGoogleMapLink])
+
   const pincodeOptions = useMemo(() => {
     const list = [...pincodes]
     if (selectedPin && !list.some(p => p.id === selectedPin.id)) {
@@ -285,7 +307,7 @@ function ReplacementPage() {
       .toUpperCase()
       .replace(/[^0-9A-Z]/g, '')
       .slice(0, 15)
-    
+
     if (gst.length !== 15 || gstVerifyLoading) return
     if (!verifyGst && !forceVerify) return
 
@@ -542,6 +564,20 @@ function ReplacementPage() {
             setReceiverName(record.receiver_name || record.reciever_name || '')
             setReceiverContactNumber(record.receiver_contact_no || record.reciever_contact_no || '')
 
+            const recordAutoLink = buildGoogleMapLink({
+              address: record.dispatch_address,
+              city: record.city,
+              state: record.state,
+              pincode: record.pincode,
+            })
+            if (record.google_map_link && record.google_map_link.trim() && record.google_map_link.trim() !== recordAutoLink) {
+              setCustomGoogleMapLink(record.google_map_link.trim())
+              setIsCustomMapLink(true)
+            } else {
+              setCustomGoogleMapLink('')
+              setIsCustomMapLink(false)
+            }
+
             if (record.pincode) {
               handlePincodeSearch(record.pincode)
             }
@@ -589,6 +625,7 @@ function ReplacementPage() {
       epcName ||
       epcGstNo ||
       dispatchAddress ||
+      customGoogleMapLink ||
       pincode ||
       clientContactNo ||
       receiverName ||
@@ -614,6 +651,8 @@ function ReplacementPage() {
       epcName,
       epcGstNo,
       dispatchAddress,
+      googleMapLink: customGoogleMapLink,
+      isCustomMapLink,
       pincode,
       pincodeId,
       selectedPin,
@@ -641,6 +680,8 @@ function ReplacementPage() {
     epcName,
     epcGstNo,
     dispatchAddress,
+    customGoogleMapLink,
+    isCustomMapLink,
     pincode,
     pincodeId,
     selectedPin,
@@ -727,6 +768,9 @@ function ReplacementPage() {
     setEpcName('')
     setEpcGstNo('')
     setDispatchAddress('')
+    setCustomGoogleMapLink('')
+    setIsCustomMapLink(false)
+    setIsEditingMapLink(false)
     setPincode('')
     setPincodeId(null)
     setSelectedPin(null)
@@ -764,6 +808,7 @@ function ReplacementPage() {
         epc_name: epcName.trim(),
         epc_gst_no: epcGstNo.trim().toUpperCase(),
         dispatch_address: dispatchAddress,
+        google_map_link: effectiveGoogleMapLink || null,
         pincode,
         pincode_id: pincodeId,
         state,
@@ -846,7 +891,7 @@ function ReplacementPage() {
             </div>
 
             <div className="flex flex-col gap-1 min-w-[220px] max-w-[280px]">
-              <div 
+              <div
                 className={`flex flex-col items-center text-center bg-white border rounded-[6px] px-3 py-2 w-full shadow-sm h-[60px] justify-center ${errors.complaintNo || complaintError ? 'border-red-400' : 'border-gray-200'}`}
                 onPaste={(e) => {
                   const pasted = e.clipboardData.getData('text')?.trim()
@@ -1028,17 +1073,7 @@ function ReplacementPage() {
                 required
                 value={clientContactNo}
                 onChange={(val) => {
-                  const raw = val.replace(/\D/g, '')
-                  let formatted = ''
-                  for (let i = 0; i < raw.length; i++) {
-                    const char = raw[i]
-                    if (i === 0) {
-                      if (/[6-9]/.test(char)) formatted += char
-                    } else {
-                      formatted += char
-                    }
-                  }
-                  const resVal = formatted.slice(0, 10)
+                  const resVal = val.replace(/\D/g, '').slice(0, 10)
                   setClientContactNo(resVal)
                   if (errors.clientContactNo) {
                     setErrors((prev) => {
@@ -1054,9 +1089,9 @@ function ReplacementPage() {
               <div>
                 <div className="block text-[12px] font-medium mb-1 h-[18px]"></div>
                 <div className="h-10 flex items-center">
-                  <Checkbox 
+                  <Checkbox
                     className="text-[13px] text-gray-700 font-medium"
-                    checked={verifyGst} 
+                    checked={verifyGst}
                     onChange={e => {
                       const checked = e.target.checked
                       setVerifyGst(checked)
@@ -1136,17 +1171,8 @@ function ReplacementPage() {
                 maxLength={10}
                 value={receiverContactNumber}
                 onChange={(val) => {
-                  const raw = val.replace(/\D/g, '')
-                  let formatted = ''
-                  for (let i = 0; i < raw.length; i++) {
-                    const char = raw[i]
-                    if (i === 0) {
-                      if (/[6-9]/.test(char)) formatted += char
-                    } else {
-                      formatted += char
-                    }
-                  }
-                  setReceiverContactNumber(formatted)
+                  const resVal = val.replace(/\D/g, '').slice(0, 10)
+                  setReceiverContactNumber(resVal)
                   if (errors.receiverContactNumber) {
                     setErrors((prev) => {
                       const next = { ...prev }
@@ -1213,25 +1239,126 @@ function ReplacementPage() {
               <ReadOnlyField label="State" value={state || ''} />
             </div>
 
-            <div>
-              <FieldLabel label="Dispatch address" required />
-              <TextArea
-                rows={3}
-                className="!border-gray-300 !rounded-lg !bg-[#F9FAFB] hover:!border-gray-400 focus:!border-[#5C6BC0] focus:!bg-white text-[13px]"
-                value={dispatchAddress}
-                onChange={(e) => {
-                  setDispatchAddress(e.target.value)
-                  if (errors.dispatchAddress) {
-                    setErrors((prev) => {
-                      const next = { ...prev }
-                      delete next.dispatchAddress
-                      return next
-                    })
-                  }
-                }}
-                status={errors.dispatchAddress ? 'error' : undefined}
-              />
-              {fieldError('dispatchAddress')}
+            <div className="grid grid-cols-2 gap-6 max-sm:grid-cols-1 items-start">
+              <div>
+                <FieldLabel label="Dispatch address" required />
+                <TextArea
+                  rows={3}
+                  className="!border-gray-300 !rounded-lg !bg-[#F9FAFB] hover:!border-gray-400 focus:!border-[#5C6BC0] focus:!bg-white text-[13px]"
+                  placeholder="Enter full dispatch address"
+                  value={dispatchAddress}
+                  onChange={(e) => {
+                    setDispatchAddress(e.target.value)
+                    if (errors.dispatchAddress) {
+                      setErrors((prev) => {
+                        const next = { ...prev }
+                        delete next.dispatchAddress
+                        return next
+                      })
+                    }
+                  }}
+                  status={errors.dispatchAddress ? 'error' : undefined}
+                />
+                {fieldError('dispatchAddress')}
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <label className="text-[12px] font-medium text-gray-500 flex items-center gap-1.5">
+                    <EnvironmentOutlined className="text-[#5C6BC0]" />
+                    Google Map Location Link
+                  </label>
+                  <div className="flex items-center gap-2">
+                    {isCustomMapLink && autoGoogleMapLink && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsCustomMapLink(false)
+                          setCustomGoogleMapLink('')
+                          setIsEditingMapLink(false)
+                        }}
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-gray-500 hover:text-[#5C6BC0]"
+                      >
+                        <ReloadOutlined />
+                        Use Auto Link
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!isEditingMapLink && !isCustomMapLink) {
+                          setCustomGoogleMapLink(effectiveGoogleMapLink)
+                        }
+                        setIsEditingMapLink((prev) => !prev)
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-[#5C6BC0] hover:text-[#4F5B93]"
+                    >
+                      <EditOutlined />
+                      {isEditingMapLink ? 'Done' : 'Edit Link'}
+                    </button>
+                  </div>
+                </div>
+
+                {isEditingMapLink ? (
+                  <div className="rounded-lg border border-gray-300 bg-[#F9FAFB] p-2.5 min-h-[76px] flex flex-col justify-between gap-2">
+                    <Input
+                      className="h-9 !rounded-md !border-gray-300 !bg-white focus:!border-[#5C6BC0] text-[13px]"
+                      placeholder="Paste custom Google Maps link (e.g. https://maps.app.goo.gl/...)"
+                      value={customGoogleMapLink}
+                      onChange={(e) => {
+                        setCustomGoogleMapLink(e.target.value)
+                        setIsCustomMapLink(true)
+                      }}
+                    />
+                    <span className="text-[11px] text-gray-400">
+                      Paste a specific Google Maps pin link or click &quot;Use Auto Link&quot; to generate from address.
+                    </span>
+                  </div>
+                ) : (
+                  <div className="rounded-lg border border-gray-300 bg-[#F9FAFB] p-3 min-h-[76px] flex flex-col justify-between gap-2">
+                    {effectiveGoogleMapLink ? (
+                      <>
+                        <a
+                          href={effectiveGoogleMapLink}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-[12.5px] font-medium text-[#0B63CE] hover:text-[#084C9E] underline break-all line-clamp-2 flex items-start gap-1.5"
+                          title="Open location in Google Maps"
+                        >
+                          <EnvironmentOutlined className="mt-0.5 shrink-0" />
+                          <span>{effectiveGoogleMapLink}</span>
+                        </a>
+                        <div className="flex items-center justify-end gap-3 pt-1 border-t border-gray-200/80">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(effectiveGoogleMapLink)
+                              message.success('Google Map link copied!')
+                            }}
+                            className="inline-flex items-center gap-1 text-[11.5px] font-medium text-gray-600 hover:text-gray-900"
+                          >
+                            <CopyOutlined />
+                            Copy Link
+                          </button>
+                          <a
+                            href={effectiveGoogleMapLink}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-[#5C6BC0] hover:text-[#4F5B93]"
+                          >
+                            <ExportOutlined />
+                            Open in Google Maps
+                          </a>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="flex items-center justify-center h-full min-h-[52px] text-[12.5px] text-gray-400 text-center">
+                        Enter dispatch address on the left to automatically generate the Google Map link.
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
 
           </div>
