@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import { Typography, Tag, Button, message, Spin, Row, Col, Divider, Modal, Input } from 'antd'
-import { CheckCircleOutlined, ArrowLeftOutlined, SettingOutlined, CloseCircleOutlined, EditOutlined } from '@ant-design/icons'
+import { CheckCircleOutlined, ArrowLeftOutlined, SettingOutlined, CloseCircleOutlined, EditOutlined, EnvironmentOutlined, CopyOutlined, ExportOutlined } from '@ant-design/icons'
 import { useParams, useNavigate } from 'react-router-dom'
 import { get, patch } from '@/helpers/api_helper'
 import { GET_REPLACEMENT_DETAILS, UPDATE_REPLACEMENT_STATUS } from '@/helpers/url_helper'
 import dayjs from 'dayjs'
 import { ROUTES } from '@/constants/app'
+import { buildGoogleMapLink, normalizeExternalMapUrl } from '@/utils/googleMaps'
 
 const { Title, Text } = Typography
 
@@ -223,6 +224,60 @@ export default function AdminReplacementDashboardDetails() {
                 <div style={{ display: 'flex', flexDirection: 'column' }}>
                   <Text style={{ color: '#6b7280', fontSize: '13px', marginBottom: '4px' }}>Dispatch Address</Text>
                   <Text style={{ color: '#111827', fontSize: '15px', fontWeight: 500 }}>{request.dispatch_address || 'N/A'}</Text>
+                </div>
+              </Col>
+              <Col span={24}>
+                <div style={{ display: 'flex', flexDirection: 'column' }}>
+                  <Text style={{ color: '#6b7280', fontSize: '13px', marginBottom: '4px' }}>Google Map Location Link</Text>
+                  {(() => {
+                    const mapLink =
+                      normalizeExternalMapUrl(request.google_map_link) ||
+                      buildGoogleMapLink({
+                        address: request.dispatch_address,
+                        city: request.city,
+                        state: request.state,
+                        pincode: request.pincode,
+                        requireAddress: false,
+                      })
+                    if (!mapLink) {
+                      return <Text style={{ color: '#9ca3af', fontSize: '14px' }}>N/A</Text>
+                    }
+                    return (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', padding: '10px 12px', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
+                        <a
+                          href={mapLink}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          style={{ color: '#0B63CE', fontSize: '13.5px', fontWeight: 500, wordBreak: 'break-all', textDecoration: 'underline', display: 'inline-flex', alignItems: 'flex-start', gap: '6px' }}
+                        >
+                          <EnvironmentOutlined style={{ marginTop: '3px', flexShrink: 0 }} />
+                          <span>{mapLink}</span>
+                        </a>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <Button
+                            size="small"
+                            type="primary"
+                            icon={<ExportOutlined />}
+                            href={mapLink}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            Open in Google Maps
+                          </Button>
+                          <Button
+                            size="small"
+                            icon={<CopyOutlined />}
+                            onClick={() => {
+                              navigator.clipboard?.writeText(mapLink)
+                              message.success('Google Map link copied!')
+                            }}
+                          >
+                            Copy Link
+                          </Button>
+                        </div>
+                      </div>
+                    )
+                  })()}
                 </div>
               </Col>
               <Col span={24}>
