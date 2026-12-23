@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { FileTextOutlined, CheckCircleOutlined, CloseCircleOutlined, CloseCircleFilled, EnvironmentOutlined, CopyOutlined, EditOutlined, ReloadOutlined, ExportOutlined } from '@ant-design/icons'
+import { FileTextOutlined, CheckCircleOutlined, CheckCircleFilled, CloseCircleOutlined, CloseCircleFilled, EnvironmentOutlined, CopyOutlined, EditOutlined, ReloadOutlined, ExportOutlined, SearchOutlined, LoadingOutlined } from '@ant-design/icons'
 import { Input, Select, message, Checkbox } from 'antd'
 import dayjs from 'dayjs'
-import axios from 'axios'
 
 import { get, post, patch } from '@/helpers/api_helper'
-import { CREATE_REPLACEMENT_DETAIL, UPDATE_REPLACEMENT_DETAIL, GET_REPLACEMENT_DETAILS, GET_COMPLAINT_BY_NO, GET_PIN_DROPDOWN, GET_COMPLAINTS } from '@/helpers/url_helper'
+import { CREATE_REPLACEMENT_DETAIL, UPDATE_REPLACEMENT_DETAIL, GET_REPLACEMENT_DETAILS, GET_COMPLAINT_BY_NO, GET_PIN_DROPDOWN, GET_COMPLAINTS, VERIFY_GST_DETAILS, PUBLIC_VERIFY_GST_DETAILS } from '@/helpers/url_helper'
 import { useSearchParams, useNavigate } from 'react-router-dom'
 import { ROUTES } from '@/constants/app'
 import { Button } from '@/components/ui/Button'
 import { buildGoogleMapLink, normalizeExternalMapUrl } from '@/utils/googleMaps'
+
+const GST_FORMAT_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}[Z0-9A-Z]{1}[0-9A-Z]{1}$/
 
 const { TextArea } = Input
 
@@ -56,6 +57,7 @@ interface FormDraft {
   receiverContactNumber: string
   typeOfForm: string
   verifyGst: boolean
+  gstVerified?: boolean
   timestamp: number
 }
 
@@ -101,12 +103,12 @@ function ReplacementPage() {
 
   const [capacityRight, setCapacityRight] = useState<boolean | null>(() => initialDraft ? initialDraft.capacityRight : true)
   const [serialNoRight, setSerialNoRight] = useState<boolean | null>(() => initialDraft ? initialDraft.serialNoRight : true)
-  const [correctCapacity, setCorrectCapacity] = useState(() => initialDraft?.correctCapacity || '')
-  const [correctSerialNo, setCorrectSerialNo] = useState(() => initialDraft?.correctSerialNo || '')
+  const [correctCapacity, setCorrectCapacity] = useState(() => (initialDraft?.correctCapacity || '').toUpperCase())
+  const [correctSerialNo, setCorrectSerialNo] = useState(() => (initialDraft?.correctSerialNo || '').toUpperCase())
 
-  const [epcName, setEpcName] = useState(() => initialDraft?.epcName || '')
-  const [epcGstNo, setEpcGstNo] = useState(() => initialDraft?.epcGstNo || '')
-  const [dispatchAddress, setDispatchAddress] = useState(() => initialDraft?.dispatchAddress || '')
+  const [epcName, setEpcName] = useState(() => (initialDraft?.epcName || '').toUpperCase())
+  const [epcGstNo, setEpcGstNo] = useState(() => (initialDraft?.epcGstNo || '').toUpperCase())
+  const [dispatchAddress, setDispatchAddress] = useState(() => (initialDraft?.dispatchAddress || '').toUpperCase())
   const [customGoogleMapLink, setCustomGoogleMapLink] = useState(() => initialDraft?.googleMapLink || '')
   const [isCustomMapLink, setIsCustomMapLink] = useState(() => Boolean(initialDraft?.isCustomMapLink))
   const [isEditingMapLink, setIsEditingMapLink] = useState(false)
@@ -114,12 +116,17 @@ function ReplacementPage() {
   const [pincodeId, setPincodeId] = useState<string | null>(() => initialDraft?.pincodeId || null)
   const [selectedPin, setSelectedPin] = useState<any>(() => initialDraft?.selectedPin || null)
   const [clientContactNo, setClientContactNo] = useState(() => initialDraft?.clientContactNo || '')
-  const [receiverName, setReceiverName] = useState(() => initialDraft?.receiverName || '')
+  const [receiverName, setReceiverName] = useState(() => (initialDraft?.receiverName || '').toUpperCase())
   const [receiverContactNumber, setReceiverContactNumber] = useState(() => initialDraft?.receiverContactNumber || '')
   const [typeOfForm, setTypeOfForm] = useState<string>(() => initialDraft?.typeOfForm || 'replacement')
 
-  const [verifyGst, setVerifyGst] = useState(() => initialDraft?.verifyGst ?? false)
+  const [verifyGst, setVerifyGst] = useState(() => initialDraft?.verifyGst ?? true)
   const [gstVerifyLoading, setGstVerifyLoading] = useState(false)
+  const [gstVerified, setGstVerified] = useState(() => Boolean(initialDraft?.gstVerified))
+  const [gstVerifyError, setGstVerifyError] = useState('')
+  const [gstVerifiedStatus, setGstVerifiedStatus] = useState('')
+  const [gstPortalUnavailable, setGstPortalUnavailable] = useState(false)
+  const lastVerifiedGstRef = useRef<string>(initialDraft?.gstVerified ? (initialDraft?.epcGstNo || '').toUpperCase() : '')
 
   const [submitting, setSubmitting] = useState(false)
   const [errors, setErrors] = useState<FormErrors>({})
@@ -210,7 +217,7 @@ function ReplacementPage() {
     setFetchingPincodes(true)
     try {
       const res = await get(`${GET_PIN_DROPDOWN}?limit=50&page=${page}&search=${encodeURIComponent(search)}`)
-      if (reqId !== pincodesReqRef.current) return // stale response, ignore
+      if (reqId !== pincodesReqRef.current) return
       if (res.status && res.data) {
         setPincodes(prev => {
           const list = append ? [...prev, ...res.data] : res.data
@@ -303,25 +310,40 @@ function ReplacementPage() {
   }, [pincodes, selectedPin])
 
   const autoVerifyGstIfReady = async (rawGst: string, forceVerify = false) => {
-    const gst = String(rawGst)
+    const gst = String(rawGst || '')
       .toUpperCase()
       .replace(/[^0-9A-Z]/g, '')
       .slice(0, 15)
 
-    if (gst.length !== 15 || gstVerifyLoading) return
+    if (gstVerifyLoading) return
+    if (gst.length !== 15 || !GST_FORMAT_REGEX.test(gst)) {
+      if (forceVerify) {
+        const msg = 'Enter a valid 15-character GST number (e.g. 22AAAAA0000A1Z5)'
+        setGstVerified(false)
+        setGstVerifyError(msg)
+        setErrors(prev => ({ ...prev, epcGstNo: msg }))
+        message.error(msg)
+      }
+      return
+    }
     if (!verifyGst && !forceVerify) return
+    if (!forceVerify && lastVerifiedGstRef.current === gst && gstVerified) return
 
     setGstVerifyLoading(true)
+    setGstVerifyError('')
+    setGstPortalUnavailable(false)
     try {
-      const res = await axios.post("https://services.cygnux.in/api/gst", {
-        api_key: "f1af2edece05bbd40a8f98002286446e",
-        user_id: 17,
-        gst: gst,
-      })
-      if (res.data?.status === 1 && !res.data?.response?.error) {
-        const d = res.data?.response?.data || {}
-        const tradeNam = d?.tradeNam || ""
-        const lgnm = d?.lgnm || ""
+      const endpoint = localStorage.getItem('authToken')
+        ? VERIFY_GST_DETAILS
+        : PUBLIC_VERIFY_GST_DETAILS
+      const apiRes = await get(endpoint, { params: { gst } })
+      const res = apiRes?.data ?? apiRes
+
+      if (res?.status === 1 && !res?.response?.error && res?.response?.data) {
+        const d = res.response.data || {}
+        const tradeNam = d?.tradeNam || ''
+        const lgnm = d?.lgnm || ''
+        const gstin = String(d?.gstin || gst).toUpperCase()
         const addr = d?.pradr?.addr || {}
         const fullAddress = [
           addr?.bnm,
@@ -332,43 +354,90 @@ function ReplacementPage() {
           addr?.dst,
           addr?.stcd,
           addr?.pncd,
-        ].filter(Boolean).join(", ")
+        ].filter(Boolean).join(', ')
+
+        setEpcGstNo(gstin)
+        setGstVerified(true)
+        setGstVerifyError('')
+        setGstVerifiedStatus(d?.sts ? String(d.sts) : '')
+        setGstPortalUnavailable(false)
+        lastVerifiedGstRef.current = gstin
 
         if (tradeNam || lgnm) {
-          setEpcName(tradeNam || lgnm)
-          setErrors(prev => {
-            const next = { ...prev }
-            delete next.epcName
-            return next
-          })
+          setEpcName((tradeNam || lgnm).toUpperCase())
         }
         if (fullAddress.trim()) {
-          setDispatchAddress(fullAddress.trim())
-          setErrors(prev => {
-            const next = { ...prev }
-            delete next.dispatchAddress
-            return next
-          })
+          setDispatchAddress(fullAddress.trim().toUpperCase())
         }
+
+        const clearedKeys: string[] = ['epcGstNo']
+        if (tradeNam || lgnm) clearedKeys.push('epcName')
+        if (fullAddress.trim()) clearedKeys.push('dispatchAddress')
+
         if (addr?.pncd) {
-          setPincode(addr.pncd)
-          handlePincodeSearch(addr.pncd)
-          setErrors(prev => {
-            const next = { ...prev }
-            delete next.pincode
-            return next
-          })
+          const pncdStr = String(addr.pncd).trim()
+          setPincode(pncdStr)
+          clearedKeys.push('pincode')
+          try {
+            const pinRes = await get(`${GET_PIN_DROPDOWN}?limit=50&search=${encodeURIComponent(pncdStr)}`)
+            const items = Array.isArray(pinRes?.data) ? pinRes.data : []
+            const exactPin = items.find(
+              (p: any) => String(p?.pinCode ?? p?.pin_name ?? p?.pincode ?? '') === pncdStr
+            )
+            if (exactPin && exactPin.id) {
+              setPincodes(prev =>
+                prev.some((p: any) => String(p.id) === String(exactPin.id))
+                  ? prev
+                  : [exactPin, ...prev]
+              )
+              setPincodeId(exactPin.id)
+              setSelectedPin(exactPin)
+              clearedKeys.push('city', 'state')
+            } else {
+              handlePincodeSearch(pncdStr)
+            }
+          } catch (pinErr) {
+            console.error('Failed to auto-select pincode from GST details:', pinErr)
+            handlePincodeSearch(pncdStr)
+          }
         }
-        message.success("GST verified and details autofilled")
+
+        setErrors(prev => {
+          const next = { ...prev }
+          clearedKeys.forEach(k => delete next[k])
+          return next
+        })
+
+        message.success('GST verified and EPC details autofilled')
       } else {
-        const msg = res.data?.message || res.data?.response?.error || "GST verification failed"
-        message.warning(msg)
+        const msg =
+          res?.response?.error ||
+          res?.response?.message ||
+          res?.message ||
+          'Invalid or unverified GST number on GST portal'
+        setGstVerified(false)
+        setGstVerifiedStatus('')
+        setGstVerifyError(msg)
+        setErrors(prev => ({ ...prev, epcGstNo: msg }))
+        message.error(msg)
       }
     } catch (e: any) {
-      if (e?.response?.status === 401 || e?.message?.includes('401')) {
-        message.warning("GST verification service is currently unavailable. Please verify details manually.")
+      const statusCode = e?.response?.status
+      const errMsg =
+        e?.response?.data?.message ||
+        e?.response?.data?.error ||
+        e?.message ||
+        'GST verification failed'
+      const isProviderAuthIssue = /invalid credentials|unauthorized|api key|not configured|service unavailable/i.test(String(errMsg))
+      setGstVerified(false)
+      setGstVerifiedStatus('')
+      if (statusCode === 400 && !isProviderAuthIssue) {
+        setGstVerifyError(errMsg)
+        setErrors(prev => ({ ...prev, epcGstNo: errMsg }))
+        message.error(errMsg)
       } else {
-        message.warning(e?.response?.data?.message || e?.message || "GST verification failed")
+        setGstPortalUnavailable(true)
+        message.warning('GST verification service is unavailable (check backend CYGNUX credentials). Please verify details manually.')
       }
     } finally {
       setGstVerifyLoading(false)
@@ -549,19 +618,25 @@ function ReplacementPage() {
             setCapacityRight(record.capacity_right !== false)
             setSerialNoRight(record.serial_no_right !== false)
             if (record.capacity_right === false) {
-              setCorrectCapacity(record.capacity || '')
+              setCorrectCapacity((record.capacity || '').toUpperCase())
             }
             if (record.serial_no_right === false) {
-              setCorrectSerialNo(record.serial_no || '')
+              setCorrectSerialNo((record.serial_no || '').toUpperCase())
             }
 
-            setEpcName(record.epc_name || '')
-            setEpcGstNo(record.epc_gst_no || '')
-            setDispatchAddress(record.dispatch_address || '')
+            const loadedGst = (record.epc_gst_no || '').toUpperCase()
+            setEpcName((record.epc_name || '').toUpperCase())
+            setEpcGstNo(loadedGst)
+            if (loadedGst && GST_FORMAT_REGEX.test(loadedGst)) {
+              setGstVerified(true)
+              setGstVerifyError('')
+              lastVerifiedGstRef.current = loadedGst
+            }
+            setDispatchAddress((record.dispatch_address || '').toUpperCase())
             setPincode(record.pincode || '')
             setPincodeId(record.pincode_id || null)
             setClientContactNo(record.client_contact_no || '')
-            setReceiverName(record.receiver_name || record.reciever_name || '')
+            setReceiverName((record.receiver_name || record.reciever_name || '').toUpperCase())
             setReceiverContactNumber(record.receiver_contact_no || record.reciever_contact_no || '')
 
             const recordAutoLink = buildGoogleMapLink({
@@ -661,6 +736,7 @@ function ReplacementPage() {
       receiverContactNumber,
       typeOfForm,
       verifyGst,
+      gstVerified,
       timestamp: Date.now(),
     }
 
@@ -690,6 +766,7 @@ function ReplacementPage() {
     receiverContactNumber,
     typeOfForm,
     verifyGst,
+    gstVerified,
   ])
 
   // Protect against accidental loss when switching/closing
@@ -716,8 +793,14 @@ function ReplacementPage() {
     const cleanGst = epcGstNo.trim().toUpperCase()
     if (!cleanGst) {
       newErrors.epcGstNo = 'GST number is required'
-    } else if (!/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}[Z0-9A-Z]{1}[0-9A-Z]{1}$/.test(cleanGst)) {
+    } else if (!GST_FORMAT_REGEX.test(cleanGst)) {
       newErrors.epcGstNo = 'Invalid GST format (e.g. 22AAAAA0000A1Z5)'
+    } else if (gstVerifyLoading) {
+      newErrors.epcGstNo = 'Please wait for GST verification to complete'
+    } else if (gstVerifyError) {
+      newErrors.epcGstNo = gstVerifyError
+    } else if (!gstVerified && !gstPortalUnavailable) {
+      newErrors.epcGstNo = 'Please verify GST number using the search icon'
     }
     if (!receiverName.trim()) newErrors.receiverName = 'Receiver name is required'
     if (!receiverContactNumber.trim() || receiverContactNumber.length !== 10) {
@@ -754,6 +837,10 @@ function ReplacementPage() {
     state,
     clientContactNo,
     typeOfForm,
+    gstVerified,
+    gstVerifyLoading,
+    gstVerifyError,
+    gstPortalUnavailable,
   ])
 
   const resetForm = () => {
@@ -778,7 +865,12 @@ function ReplacementPage() {
     setReceiverName('')
     setReceiverContactNumber('')
     setTypeOfForm('replacement')
-    setVerifyGst(false)
+    setVerifyGst(true)
+    setGstVerified(false)
+    setGstVerifyError('')
+    setGstVerifiedStatus('')
+    setGstPortalUnavailable(false)
+    lastVerifiedGstRef.current = ''
     setErrors({})
     try {
       localStorage.removeItem(DRAFT_STORAGE_KEY)
@@ -800,23 +892,23 @@ function ReplacementPage() {
         complaint_id: selectedComplaint?.id,
         complaint_number: selectedComplaint?.complaint_no,
         date: formDate.toISOString(),
-        capacity: capacityRight === false ? correctCapacity : (selectedComplaint?.product_name || selectedComplaint?.capacity),
-        product_name: capacityRight === false ? correctCapacity : (selectedComplaint?.product_name || selectedComplaint?.capacity),
-        serial_no: serialNoRight === false ? correctSerialNo : selectedComplaint?.serialNo,
+        capacity: capacityRight === false ? correctCapacity.trim().toUpperCase() : (selectedComplaint?.product_name || selectedComplaint?.capacity),
+        product_name: capacityRight === false ? correctCapacity.trim().toUpperCase() : (selectedComplaint?.product_name || selectedComplaint?.capacity),
+        serial_no: serialNoRight === false ? correctSerialNo.trim().toUpperCase() : selectedComplaint?.serialNo,
         capacity_right: capacityRight,
         serial_no_right: serialNoRight,
-        epc_name: epcName.trim(),
+        epc_name: epcName.trim().toUpperCase(),
         epc_gst_no: epcGstNo.trim().toUpperCase(),
-        dispatch_address: dispatchAddress,
+        dispatch_address: dispatchAddress.trim().toUpperCase(),
         google_map_link: effectiveGoogleMapLink || null,
         pincode,
         pincode_id: pincodeId,
         state,
         city,
         client_contact_no: clientContactNo,
-        reciever_name: receiverName,
+        reciever_name: receiverName.trim().toUpperCase(),
         reciever_contact_no: receiverContactNumber,
-        receiver_name: receiverName,
+        receiver_name: receiverName.trim().toUpperCase(),
         receiver_contact_no: receiverContactNumber,
         type_of_form: typeOfForm,
         is_form_fill: true,
@@ -1010,12 +1102,19 @@ function ReplacementPage() {
               <div>
                 <FieldLabel label="EPC GST no" required />
                 <Input
-                  className="h-10 !rounded-lg !border-gray-300 !bg-[#F9FAFB] hover:!border-gray-400 focus:!border-[#5C6BC0] focus:!bg-white text-[13px]"
+                  className="h-10 !rounded-lg !border-gray-300 !bg-[#F9FAFB] hover:!border-gray-400 focus:!border-[#5C6BC0] focus:!bg-white text-[13px] uppercase placeholder:normal-case"
                   required
                   value={epcGstNo}
                   onChange={(e) => {
                     const clean = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 15)
-                    setEpcGstNo(clean)
+                    preserveSelectionAndUpdate(e.target, clean, setEpcGstNo)
+                    if (clean !== lastVerifiedGstRef.current) {
+                      setGstVerified(false)
+                      setGstVerifyError('')
+                      setGstVerifiedStatus('')
+                      setGstPortalUnavailable(false)
+                      lastVerifiedGstRef.current = ''
+                    }
                     if (errors.epcGstNo) {
                       setErrors((prev) => {
                         const next = { ...prev }
@@ -1023,17 +1122,47 @@ function ReplacementPage() {
                         return next
                       })
                     }
-                    if (clean.length === 15 && verifyGst) {
+                    if (clean.length === 15 && verifyGst && GST_FORMAT_REGEX.test(clean)) {
                       autoVerifyGstIfReady(clean)
                     }
                   }}
+                  onPressEnter={() => autoVerifyGstIfReady(epcGstNo, true)}
                   status={errors.epcGstNo ? 'error' : undefined}
                   placeholder="e.g. 22AAAAA0000A1Z5"
                   maxLength={15}
                   disabled={gstVerifyLoading}
+                  suffix={
+                    <div className="flex items-center gap-1.5">
+                      {gstVerified && !gstVerifyLoading && (
+                        <CheckCircleFilled
+                          className="text-green-600 text-[14px]"
+                          title={gstVerifiedStatus ? `GST Verified (${gstVerifiedStatus})` : 'GST Verified'}
+                        />
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => autoVerifyGstIfReady(epcGstNo, true)}
+                        disabled={gstVerifyLoading}
+                        title="Verify GST number from GST portal"
+                        className="flex items-center justify-center text-gray-500 hover:text-[#5C6BC0] disabled:opacity-50 cursor-pointer bg-transparent border-0 p-0"
+                      >
+                        {gstVerifyLoading ? (
+                          <LoadingOutlined spin className="text-[#5C6BC0] text-[14px]" />
+                        ) : (
+                          <SearchOutlined className="text-[15px]" />
+                        )}
+                      </button>
+                    </div>
+                  }
                 />
                 {errors.epcGstNo && <span className="mt-1 block text-xs text-red-500">{errors.epcGstNo}</span>}
-                {gstVerifyLoading && <span className="mt-1 block text-xs text-blue-500">Verifying GST...</span>}
+                {gstVerifyLoading && <span className="mt-1 block text-xs text-blue-500">Verifying GST with GST portal...</span>}
+                {!errors.epcGstNo && !gstVerifyLoading && gstVerified && (
+                  <span className="mt-1 flex items-center gap-1 text-xs text-green-600 font-medium">
+                    <CheckCircleFilled className="text-[12px]" />
+                    GST Verified{gstVerifiedStatus ? ` (${gstVerifiedStatus})` : ''}
+                  </span>
+                )}
               </div>
             </div>
 
@@ -1248,7 +1377,7 @@ function ReplacementPage() {
                   placeholder="Enter full dispatch address"
                   value={dispatchAddress}
                   onChange={(e) => {
-                    setDispatchAddress(e.target.value)
+                    preserveSelectionAndUpdate(e.target, e.target.value.toUpperCase(), setDispatchAddress)
                     if (errors.dispatchAddress) {
                       setErrors((prev) => {
                         const next = { ...prev }
@@ -1392,11 +1521,29 @@ function FieldLabel({ label, required }: { label: string; required?: boolean }) 
   )
 }
 
+function preserveSelectionAndUpdate(
+  el: HTMLInputElement | HTMLTextAreaElement,
+  nextValue: string,
+  onUpdate: (value: string) => void
+) {
+  const start = el.selectionStart
+  const end = el.selectionEnd
+  const removedChars = Math.max(0, el.value.length - nextValue.length)
+  onUpdate(nextValue)
+  requestAnimationFrame(() => {
+    if (document.activeElement === el && start !== null && end !== null) {
+      const clampedStart = Math.max(0, Math.min(start - removedChars, nextValue.length))
+      const clampedEnd = Math.max(0, Math.min(end - removedChars, nextValue.length))
+      el.setSelectionRange(clampedStart, clampedEnd)
+    }
+  })
+}
+
 function ReadOnlyField({ label, value }: { label: string; value: string }) {
   return (
     <div>
       <FieldLabel label={label} />
-      <div className="flex h-10 items-center rounded-lg border border-gray-300 bg-[#F9FAFB] px-3 text-[13px] font-medium text-gray-700">
+      <div className="flex h-10 items-center rounded-lg border border-gray-300 bg-[#F9FAFB] px-3 text-[13px] font-medium text-gray-700 uppercase">
         {value}
       </div>
     </div>
@@ -1411,6 +1558,7 @@ function FormInput({
   error,
   placeholder,
   maxLength,
+  uppercase = true,
 }: {
   label: string
   required?: boolean
@@ -1419,16 +1567,20 @@ function FormInput({
   error?: string
   placeholder?: string
   maxLength?: number
+  uppercase?: boolean
 }) {
   return (
     <div>
       <FieldLabel label={label} required={required} />
       <Input
         maxLength={maxLength}
-        className="h-10 !rounded-lg !border-gray-300 !bg-[#F9FAFB] hover:!border-gray-400 focus:!border-[#5C6BC0] focus:!bg-white text-[13px]"
+        className={`h-10 !rounded-lg !border-gray-300 !bg-[#F9FAFB] hover:!border-gray-400 focus:!border-[#5C6BC0] focus:!bg-white text-[13px] ${uppercase ? 'uppercase placeholder:normal-case' : ''}`}
         placeholder={placeholder}
         value={value}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={(e) => {
+          const nextValue = uppercase ? e.target.value.toUpperCase() : e.target.value
+          preserveSelectionAndUpdate(e.target, nextValue, onChange)
+        }}
         status={error ? 'error' : undefined}
       />
       {error && <span className="mt-1 block text-xs text-red-500">{error}</span>}

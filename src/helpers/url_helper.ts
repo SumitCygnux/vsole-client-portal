@@ -14,3 +14,5 @@ export const GET_REPLACEMENT_DETAILS = '/customer-replacement-detail/find';
 export const UPDATE_REPLACEMENT_STATUS = '/customer-replacement-detail/update-status';
 export const GET_COMPLAINT_BY_NO = '/complaint/register/find-by-no';
 export const GET_COMPLAINTS = '/complaint/register/find';
+export const VERIFY_GST_DETAILS = '/customer/gst-details';
+export const PUBLIC_VERIFY_GST_DETAILS = '/customer-auth/gst-details';
